@@ -12,11 +12,11 @@ from src.forecast import (available_horizons, load_model, load_summary, predict_
 
 st.set_page_config(page_title="PM2.5 Air Quality Prediction", page_icon="🌫️", layout="wide")
 
-PHT = dt.timezone(dt.timedelta(hours=8))   # Philippine Time (no daylight saving)
-BANDS = [  # (low, high, label, colour) - US EPA PM2.5 breakpoints, µg/m³
+PHT = dt.timezone(dt.timedelta(hours=8))
+BANDS = [  # (low, high, label, colour)
     (0, 9.0, "Good", "#2ECC71"),
     (9.0, 35.4, "Moderate", "#F1C40F"),
-    (35.4, 55.4, "Unhealthy for sensitive groups", "#E67E22"),
+    (35.4, 55.4, "Unhealthy for sensitive groups", "#E67E22"),  
     (55.4, 125.4, "Unhealthy", "#E74C3C"),
     (125.4, 225.4, "Very unhealthy", "#8E44AD"),
     (225.4, 1000, "Hazardous", "#7E0023"),
@@ -43,7 +43,6 @@ st.markdown(
 )
 
 
-# ---------- helpers ----------
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_locations():
     return get_locations()
@@ -94,7 +93,6 @@ def gauge(value):
     return fig
 
 
-# ---------- sidebar ----------
 with st.sidebar:
     st.header("How to use")
     st.markdown(
@@ -165,7 +163,6 @@ def station_map(pts):
                     width="stretch")
 
 
-# ---------- station + dates ----------
 left, right = st.columns([3, 2], gap="large")
 with left:
     st.subheader("1 · Station and dates")
@@ -266,7 +263,6 @@ st.success(f"Showing **{st.session_state['station']}** · times in Philippine Ti
 tab_pred, tab_trend, tab_model, tab_data = st.tabs(
     ["🔮 Prediction", "📈 Trends", "🧪 Model performance", "🗂️ Data"])
 
-# ---------- prediction ----------
 with tab_pred:
     try:
         as_of, when, value, missing = forecast_latest(art, st.session_state["dataset"])
@@ -320,7 +316,6 @@ with tab_pred:
     except Exception as e:
         st.error(f"Prediction failed: {e}")
 
-# ---------- trends ----------
 with tab_trend:
     rec = ds.dropna(subset=["pm25"]).copy()
     if rec.empty:
@@ -364,7 +359,6 @@ with tab_trend:
                                  line=dict(width=2)))
         st.plotly_chart(style(fig, "Daily PM2.5", 320, "PM2.5 (µg/m³)"), width="stretch")
 
-# ---------- model performance ----------
 with tab_model:
     res = art["results"]
     best = res[res["Model"] == art["model_name"]].iloc[0]
@@ -425,7 +419,6 @@ with tab_model:
     st.dataframe(res.style.format({"MAE": "{:.2f}", "MSE": "{:.2f}", "RMSE": "{:.2f}", "R²": "{:.3f}"}),
                  width="stretch", hide_index=True)
 
-# ---------- data ----------
 with tab_data:
     a, b, c = st.columns(3)
     a.metric("Hourly records", f"{len(ds):,}")
