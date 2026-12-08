@@ -8,3 +8,4 @@ plotly
 joblib
 jupyter
 ipykernel
+matplotlib
