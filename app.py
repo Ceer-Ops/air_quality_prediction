@@ -1,5 +1,4 @@
 import datetime as dt
-
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -10,7 +9,7 @@ from src.openaq_api import get_locations, get_sensors, build_dataset
 from src.forecast import (available_horizons, load_model, load_summary, predict_history,
                           forecast_latest, pm25_category)
 
-st.set_page_config(page_title="PM2.5 Air Quality Prediction", page_icon="🌫️", layout="wide")
+st.set_page_config(page_title="PM2.5 Air Quality Prediction", page_icon="💨", layout="wide")
 
 PHT = dt.timezone(dt.timedelta(hours=8))
 BANDS = [  # (low, high, label, colour)
@@ -122,8 +121,8 @@ with st.sidebar:
         unsafe_allow_html=True)
     st.caption("Data: OpenAQ · US EPA breakpoints. Estimates only, not an official health advisory.")
 
-st.title("🌫️ PM2.5 Air Quality Prediction")
-st.caption("Forecast fine-particle pollution at Philippine monitoring stations, for example to plan around haze from regional smoke.")
+st.title("💨 PM2.5 Air Quality Prediction")
+st.caption("Forecast fine-particle pollution at Philippine monitoring stations.")
 
 if art is None:
     st.error("No trained models found. Run `notebooks/air_quality_analysis.ipynb` "
@@ -343,13 +342,16 @@ with tab_trend:
         recent = rec[rec["datetime"] >= rec["datetime"].max() - pd.Timedelta(days=60)]
         pv = (recent.assign(day=recent["datetime"].dt.strftime("%Y-%m-%d"), hr=recent["datetime"].dt.hour)
               .pivot_table(index="day", columns="hr", values="pm25", aggfunc="mean"))
-        fig = go.Figure(go.Heatmap(z=pv.values, x=pv.columns, y=pv.index, colorscale="YlOrRd",
-                                   colorbar=dict(title="µg/m³"),
-                                   hovertemplate="%{y} %{x}:00<br>%{z:.1f} µg/m³<extra></extra>"))
+        zmax = float(max(40, pv.stack().quantile(0.95)))
+        fig = go.Figure(go.Heatmap(z=pv.values, x=pv.columns, y=pv.index, colorscale="Turbo",
+                                zmin=0, zmax=zmax, xgap=1, ygap=1, hoverongaps=False,
+                                colorbar=dict(title="µg/m³"),
+                                hovertemplate="%{y} %{x}:00<br>%{z:.1f} µg/m³<extra></extra>"))
         fig.update_xaxes(title="Hour of day (PHT)", dtick=3)
-        fig.update_yaxes(autorange="reversed")
-        st.plotly_chart(style(fig, "PM2.5 by day and hour (last 60 days)", max(320, 14 * len(pv) + 120)),
-                        width="stretch")
+        fig.update_yaxes(type="category", autorange="reversed")
+        fig = style(fig, "PM2.5 by day and hour (last 60 days)", max(360, 28 * len(pv) + 140))
+        fig.update_layout(plot_bgcolor="rgba(128,128,128,.35)")
+        st.plotly_chart(fig, width="stretch")
 
         daily = rec.set_index("datetime")["pm25"].resample("1D").agg(["mean", "max"]).dropna()
         fig = go.Figure()
