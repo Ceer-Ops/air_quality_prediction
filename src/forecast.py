@@ -1,19 +1,22 @@
-"""Shared PM2.5 helpers: cleaning, features, loading saved models, prediction.
-
-Model training and evaluation are done in notebooks/air_quality_analysis.ipynb.
-"""
+from datetime import datetime
 from pathlib import Path
 
 import joblib
 import numpy as np
 import pandas as pd
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.linear_model import LinearRegression
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.tree import DecisionTreeRegressor
 
-LAG_HOURS = [0, 1, 2, 5, 11, 23]
+LAG_HOURS = [0, 1, 2, 5, 11, 23]  # now, 1h, 2h, 6h, 12h, 24h ago
 TREND = ["pm25_mean6", "pm25_std6", "pm25_max24", "pm25_diff1"]
 CORE = ([f"pm25_lag{k}" for k in LAG_HOURS] + ["pm25_mean24"] + TREND
         + ["hour", "dayofweek", "hour_sin", "hour_cos"])
 MIN_ROWS = 300
-HORIZONS = list(range(1, 25)) 
+HORIZONS = list(range(1, 25))   # one direct model per hour ahead (1-24)
 MODEL_DIR = Path("models")
 
 
@@ -21,6 +24,7 @@ def model_path(horizon: int) -> Path:
     return MODEL_DIR / f"pm25_h{horizon}.joblib"
 
 
+#cleaning & features
 def clean(df: pd.DataFrame) -> pd.DataFrame:
     """Hourly, sorted, de-duplicated numeric table; impossible PM2.5 values removed."""
     if "pm25" not in df.columns or "datetime" not in df.columns:
@@ -46,10 +50,83 @@ def build_features(d: pd.DataFrame) -> pd.DataFrame:
     X["dayofweek"] = d.index.dayofweek
     X["hour_sin"] = np.sin(2 * np.pi * d.index.hour / 24)
     X["hour_cos"] = np.cos(2 * np.pi * d.index.hour / 24)
-    for c in d.columns:
+    for c in d.columns:  # other pollutants/weather with decent coverage
         if c != "pm25" and d[c].notna().mean() >= 0.7:
             X[c] = d[c].ffill(limit=6)
     return X
+
+
+def _scores(name, y, p):
+    mse = mean_squared_error(y, p)
+    return {"Model": name, "MAE": mean_absolute_error(y, p), "MSE": mse,
+            "RMSE": float(np.sqrt(mse)), "R²": r2_score(y, p)}
+
+
+#training
+def train_and_evaluate(dfs, horizon: int, save: bool = True) -> dict:
+    """Train/compare models on one or many stations' DataFrames (chronological 80/20 split per station)."""
+    if isinstance(dfs, pd.DataFrame):
+        dfs = [dfs]
+    frames = []
+    for df in dfs:
+        try:
+            d = clean(df)
+            X = build_features(d)
+            X["target"] = d["pm25"].shift(-horizon)
+            X = X.dropna(subset=CORE + ["target"])
+            if len(X) >= MIN_ROWS:
+                frames.append(X)
+        except ValueError:
+            continue
+    if not frames:
+        raise ValueError(f"No station has {MIN_ROWS}+ usable hourly rows. Use a longer date range.")
+
+    common = [c for c in frames[0].columns if all(c in f.columns for f in frames)]
+    feats = [c for c in common if c != "target"]
+    frames = [f[common] for f in frames]
+
+    train = pd.concat([f.iloc[: int(len(f) * 0.8)] for f in frames])
+    tests = [f.iloc[int(len(f) * 0.8):] for f in frames]
+    test = pd.concat(tests)
+    medians = train[feats].median()
+    train = train.fillna(medians)
+    tests = [t.fillna(medians) for t in tests]
+    test = test.fillna(medians)
+
+    candidates = {
+        "Linear Regression (baseline)": make_pipeline(StandardScaler(), LinearRegression()),
+        "Decision Tree": DecisionTreeRegressor(max_depth=10, min_samples_leaf=5, random_state=42),
+        "Random Forest": RandomForestRegressor(n_estimators=120, min_samples_leaf=4, max_features=0.6,
+                                               max_depth=18, n_jobs=-1, random_state=42),
+    }
+    rows = [_scores("Persistence (reference)", test["target"], test["pm25_lag0"])]
+    for name, m in candidates.items():
+        m.fit(train[feats], train["target"])
+        rows.append(_scores(name, test["target"], np.clip(m.predict(test[feats]), 0, None)))
+    results = pd.DataFrame(rows)
+
+    ml = results[results["Model"].isin(candidates)]
+    best = ml.loc[ml["RMSE"].idxmin(), "Model"]
+
+    # chart data: the station with the longest test period
+    t = max(tests, key=len)
+    chart = pd.DataFrame({"actual": t["target"],
+                          "predicted": np.clip(candidates[best].predict(t[feats]), 0, None)})
+    chart.index = chart.index + pd.Timedelta(hours=horizon)
+
+    # refit the best model on all data, then save
+    allX = pd.concat([train, test])
+    final = candidates[best].fit(allX[feats], allX["target"])
+    art = {
+        "model": final, "model_name": best, "features": feats, "medians": medians,
+        "horizon": horizon, "results": results, "chart": chart,
+        "n_records": int(len(allX)), "n_stations": len(frames),
+        "trained_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+    }
+    if save:
+        MODEL_DIR.mkdir(exist_ok=True)
+        joblib.dump(art, model_path(horizon), compress=3)
+    return art
 
 
 def available_horizons():
@@ -59,6 +136,18 @@ def available_horizons():
         if model_path(h).exists():
             hs.append(h)
     return hs
+
+
+def save_summary(artifacts: dict):
+    """Small CSV of every model's scores per horizon (used for the accuracy-vs-horizon chart)."""
+    MODEL_DIR.mkdir(exist_ok=True)
+    rows = []
+    for h, a in artifacts.items():
+        r = a["results"].copy()
+        r.insert(0, "Horizon", h)
+        r["Best"] = r["Model"] == a["model_name"]
+        rows.append(r)
+    pd.concat(rows).to_csv(MODEL_DIR / "summary.csv", index=False)
 
 
 def load_summary():
@@ -71,6 +160,7 @@ def load_model(horizon: int):
     return joblib.load(p) if p.exists() else None
 
 
+#prediction with a saved model
 def _prepare(art, df):
     d = clean(df)
     X = build_features(d)
@@ -97,15 +187,15 @@ def forecast_latest(art, df):
 
 
 def pm25_category(v: float):
-    """US EPA PM2.5 breakpoints (µg/m³) -> (label, emoji, advice)."""
-    if v <= 9.0:
+    """DENR (DAO 2020-14) PM2.5 breakpoints (µg/m³) -> (label, emoji, advice)."""
+    if v <= 25.0:
         return "Good", "🟢", "Air quality is satisfactory."
-    if v <= 35.4:
-        return "Moderate", "🟡", "Unusually sensitive people should limit prolonged outdoor exertion."
-    if v <= 55.4:
-        return "Unhealthy for sensitive groups", "🟠", "Children, older adults and people with heart or lung conditions should reduce outdoor activity."
-    if v <= 125.4:
-        return "Unhealthy", "🔴", "Everyone should reduce prolonged outdoor exertion; consider a mask."
-    if v <= 225.4:
-        return "Very unhealthy", "🟣", "Avoid outdoor activity."
-    return "Hazardous", "🟤", "Stay indoors."
+    if v <= 35.0:
+        return "Fair", "🟡", "Acceptable, but unusually sensitive people may notice effects."
+    if v <= 45.0:
+        return "Unhealthy for sensitive groups", "🟠", "People with respiratory disease, such as asthma, should limit outdoor exertion."
+    if v <= 55.0:
+        return "Very unhealthy", "🔴", "Avoid heavy-traffic areas. People with heart or lung disease should stay indoors and rest."
+    if v <= 90.0:
+        return "Acutely unhealthy", "🟣", "Limit outdoor exertion and postpone unnecessary trips."
+    return "Emergency", "🟤", "Everyone should stay indoors."

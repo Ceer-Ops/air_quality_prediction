@@ -13,12 +13,12 @@ st.set_page_config(page_title="PM2.5 Air Quality Prediction", page_icon="💨", 
 
 PHT = dt.timezone(dt.timedelta(hours=8))
 BANDS = [  # (low, high, label, colour)
-    (0, 9.0, "Good", "#2ECC71"),
-    (9.0, 35.4, "Moderate", "#F1C40F"),
-    (35.4, 55.4, "Unhealthy for sensitive groups", "#E67E22"),  
-    (55.4, 125.4, "Unhealthy", "#E74C3C"),
-    (125.4, 225.4, "Very unhealthy", "#8E44AD"),
-    (225.4, 1000, "Hazardous", "#7E0023"),
+    (0, 25, "Good", "#2ECC71"),
+    (25, 35, "Fair", "#F1C40F"),
+    (35, 45, "Unhealthy for sensitive groups", "#E67E22"),
+    (45, 55, "Very unhealthy", "#E74C3C"),
+    (55, 90, "Acutely unhealthy", "#8E44AD"),
+    (90, 1000, "Emergency", "#7E0023"),
 ]
 LABEL_COLOR = {b[2]: b[3] for b in BANDS}
 
@@ -119,7 +119,7 @@ with st.sidebar:
         '<div class="legend">' + "".join(
             f'<span style="background:{c}">{l} · {lo:g}+</span>' for lo, _, l, c in BANDS) + "</div>",
         unsafe_allow_html=True)
-    st.caption("Data: OpenAQ · US EPA breakpoints. Estimates only, not an official health advisory.")
+    st.caption("DENR DAO 2020-14 breakpoints Estimates only, not an official health advisory.")
 
 st.title("💨 PM2.5 Air Quality Prediction")
 st.caption("Forecast fine-particle pollution at Philippine monitoring stations.")
