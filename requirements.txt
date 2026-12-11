@@ -2,7 +2,7 @@ streamlit
 pandas
 numpy
 requests
-scikit-learn
+scikit-learn==1.9.1
 python-dotenv
 plotly
 joblib
